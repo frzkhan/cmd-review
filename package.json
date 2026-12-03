@@ -1,0 +1,11 @@
+{
+  "name": "cmd-review",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI code review for pull requests using Command Code, as a GitHub Action.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test scripts/lib.test.mjs scripts/replies.test.mjs"
+  }
+}

@@ -1,0 +1,127 @@
+name: cmd-review
+description: AI code review and comment replies for pull requests using Command Code. Your API key stays in your repo's GitHub secrets.
+author: frzkhan
+branding:
+  icon: eye
+  color: purple
+
+inputs:
+  api_key:
+    description: Your Command Code API key. Pass it from a repo secret, e.g. secrets.COMMAND_CODE_API_KEY. If empty, the review is skipped with a warning.
+    required: false
+    default: ""
+  github_token:
+    description: Token used to read the PR diff and post the review comment. Needs pull-requests write.
+    required: false
+    default: ${{ github.token }}
+  model:
+    description: Command Code model to use (see `cmd --list-models`). Empty uses your account default.
+    required: false
+    default: ""
+  effort:
+    description: Reasoning effort (e.g. low, medium, high). Empty uses the model default.
+    required: false
+    default: ""
+  instructions:
+    description: Extra review instructions appended to the built-in prompt (house rules, focus areas).
+    required: false
+    default: ""
+  exclude:
+    description: Newline-separated glob patterns of files to leave out of the review. Added to the built-in list (lockfiles, minified and build output).
+    required: false
+    default: ""
+  max_diff_bytes:
+    description: Skip the review when the filtered diff is larger than this, to protect your credits.
+    required: false
+    default: "150000"
+  max_turns:
+    description: Maximum agent turns for one review.
+    required: false
+    default: "40"
+  trigger_phrases:
+    description: Newline-separated phrases that make cmd-review respond to a PR comment. On its own in the conversation, a phrase re-runs the full review; with a question it answers in the thread.
+    required: false
+    default: |
+      @cmd-review
+      /review
+  answer_on_fork_prs:
+    description: Set to "true" to answer comments on pull requests from forks. Off by default, because comment-triggered runs have your key while reading code written outside the repo.
+    required: false
+    default: "false"
+  review_drafts:
+    description: Set to "true" to also review draft pull requests.
+    required: false
+    default: "false"
+  fail_on_error:
+    description: Set to "true" to fail the job when the review cannot run (auth, credits, rate limit). By default it only warns.
+    required: false
+    default: "false"
+  cli_version:
+    description: Version of the command-code npm package to install.
+    required: false
+    default: "1.94.0"
+
+outputs:
+  status:
+    description: "One of: posted, skipped, failed."
+    value: ${{ steps.post.outputs.status || steps.prepare.outputs.status || 'failed' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare diff and prompt
+      id: prepare
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        HAS_API_KEY: ${{ inputs.api_key != '' }}
+        INPUT_INSTRUCTIONS: ${{ inputs.instructions }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_MAX_DIFF_BYTES: ${{ inputs.max_diff_bytes }}
+        INPUT_REVIEW_DRAFTS: ${{ inputs.review_drafts }}
+        INPUT_TRIGGER_PHRASES: ${{ inputs.trigger_phrases }}
+        INPUT_ANSWER_ON_FORK_PRS: ${{ inputs.answer_on_fork_prs }}
+      run: node "$GITHUB_ACTION_PATH/scripts/prepare.mjs"
+
+    - name: Check out the pull request
+      if: steps.prepare.outputs.status == 'ready' && steps.prepare.outputs.checkout == 'true'
+      shell: bash
+      env:
+        PR_NUMBER: ${{ steps.prepare.outputs.pr_number }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/checkout-pr.sh"
+
+    - name: Set up Node.js
+      if: steps.prepare.outputs.status == 'ready'
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22
+
+    - name: Install Command Code
+      if: steps.prepare.outputs.status == 'ready'
+      shell: bash
+      env:
+        CLI_VERSION: ${{ inputs.cli_version }}
+      # Install from outside the checkout so an .npmrc in the PR can't redirect the package.
+      working-directory: ${{ runner.temp }}
+      run: npm install -g "command-code@${CLI_VERSION}" --no-audit --no-fund --loglevel=error
+
+    - name: Run review
+      id: review
+      if: steps.prepare.outputs.status == 'ready'
+      shell: bash
+      env:
+        CMD_REVIEW_KEY: ${{ inputs.api_key }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_EFFORT: ${{ inputs.effort }}
+        INPUT_MAX_TURNS: ${{ inputs.max_turns }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/review.sh"
+
+    - name: Post review
+      id: post
+      if: steps.prepare.outputs.status == 'ready'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_FAIL_ON_ERROR: ${{ inputs.fail_on_error }}
+      run: node "$GITHUB_ACTION_PATH/scripts/post.mjs"
