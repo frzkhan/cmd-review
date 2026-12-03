@@ -17,8 +17,8 @@ inputs:
   app_token_url:
     description: 'Token server that swaps this run''s GitHub OIDC token for a cmd-review App token scoped to this repo. Only the OIDC token is sent, never your API key or code. Set to "" to always post as github-actions.'
     required: false
-    # Set this to the deployed server's URL, e.g. https://<your-project>.vercel.app/api/token
-    default: ""
+    # The cmd-review token server (server/ in this repo).
+    default: https://cmd-review.vercel.app/api/token
   model:
     description: Command Code model to use (see `cmd --list-models`). Empty uses your account default.
     required: false

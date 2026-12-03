@@ -87,7 +87,7 @@ Things to know:
 | `review_drafts` | `false` | Also review draft PRs. |
 | `fail_on_error` | `false` | Fail the job when the review can't run (bad key, no credits, rate limit). By default it only warns. |
 | `github_token` | — | Token used to read the diff and post the comment. Empty means the cmd-review App's token when the App is installed, otherwise the workflow's token. |
-| `app_token_url` | `""` (off) | Token server for the cmd-review App. While empty, comments always post as `github-actions`. |
+| `app_token_url` | cmd-review's server | Token server for the cmd-review App. Set to `""` to always post as `github-actions`. |
 | `cli_version` | pinned | Version of the `command-code` npm package to install. |
 
 Output: `status` is `posted`, `skipped`, or `failed`.
