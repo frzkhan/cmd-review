@@ -1,13 +1,14 @@
 # Dogfood: review this repo's own PRs and answer comments with the local copy of the action.
 # Skips with a warning until a COMMAND_CODE_API_KEY secret is added here.
-# Comment replies only work once this file is on the default branch.
+# issue_comment is deliberately not used here: with `uses: ./` the action's scripts come
+# from the checkout, and for issue_comment the action checks out the PR's code, so a PR
+# could swap the scripts that handle the key. Inline review-comment replies are fine:
+# like pull_request, they don't get secrets on fork PRs.
 name: self-review
 
 on:
   pull_request:
     types: [opened, reopened, ready_for_review, synchronize]
-  issue_comment:
-    types: [created]
   pull_request_review_comment:
     types: [created]
 
@@ -18,7 +19,7 @@ permissions:
 
 concurrency:
   # One run per PR review, one per comment. Don't cancel: each comment deserves an answer.
-  group: self-review-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event.comment.id || 'review' }}
+  group: self-review-${{ github.event.pull_request.number }}-${{ github.event.comment.id || 'review' }}
   cancel-in-progress: false
 
 jobs:
@@ -29,7 +30,7 @@ jobs:
       github.actor != 'dependabot[bot]' && (
         github.event_name == 'pull_request' ||
         (
-          (github.event_name == 'pull_request_review_comment' || github.event.issue.pull_request) &&
+          github.event_name == 'pull_request_review_comment' &&
           (contains(github.event.comment.body, '@cmd-review') || contains(github.event.comment.body, '/review')) &&
           contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
         )
