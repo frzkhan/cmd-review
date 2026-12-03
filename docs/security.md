@@ -1,0 +1,40 @@
+# cmd-review security
+
+How cmd-review keeps your Command Code API key and your repo safe, and what it can't protect against.
+
+## The API key
+
+- **Only one step gets the key:** the step that runs Command Code. Command Code itself runs with a minimal environment that contains no GitHub tokens. The steps that read the PR and post comments have the GitHub token but not the key.
+- **The key is redacted** from the model's output before anything is posted.
+- **Anyone with write access to your repo** can write a workflow that reads its secrets. That's true of every GitHub secret, not something specific to cmd-review.
+
+## The agent
+
+- **Read-only.** Command Code runs headless with `--permission-mode dont-ask`. According to Command Code's docs, that blocks file edits and writes, allows only read-only shell commands, and denies reads outside the repo checkout. cmd-review hasn't independently verified this.
+- **The PR's own Command Code config is ignored.** While the review runs, the checkout's `.commandcode/` folder (permission rules, hooks, mods, skills) and `.mcp.json` are renamed, so a PR can't use them to give the agent more access. The checkout is never marked as trusted, and `--safe-mode` and `--no-skills` are passed.
+- **Prompt injection.** The PR's diff, description and files are written by the PR author. The prompt tells the model to treat them as data, but a hostile PR can still make the review useless. Treat the review as advice.
+- **The CLI can't be swapped by a PR.** The `command-code` package is installed from outside the checkout, so a PR's `.npmrc` can't redirect it.
+
+## Forks, Dependabot and comments
+
+- **Fork PRs** get no secrets on `pull_request` runs, so they're skipped. Don't switch to `pull_request_target` to get around this: that would run fork code with access to your key.
+- **Dependabot PRs** get no secrets either. The example workflows skip them with `if: github.actor != 'dependabot[bot]'`.
+- **Comments on fork PRs** are different: `issue_comment` runs get your secrets even on fork PRs (inline review comments on fork PRs don't). cmd-review has three safeguards:
+  - It only responds to owners, members and collaborators.
+  - It doesn't answer on fork PRs unless you set `answer_on_fork_prs: true`. With that on, the agent reads code written outside your repo while holding your key. It only reads that code, never builds or runs it.
+  - Comments from anyone else in the thread are left out of what the agent reads.
+
+## The cmd-review App and its token server
+
+Only used when the [cmd-review App](https://github.com/apps/cmd-review) is installed and the workflow has `id-token: write`.
+
+- The action asks GitHub for a short-lived OIDC token that proves which repo and workflow is running, and sends only that to the token server.
+- The server checks GitHub's signature on it and returns an App token that works on that one repo for about an hour, with contents read, and issues and pull requests write.
+- The server never receives your API key, your code or your diff.
+- Whoever runs the server could post to repos where the App is installed. Only install the App if you trust it, or pass your own `github_token` instead.
+
+The server's code is in [`server/`](../server/README.md).
+
+## Pin the action
+
+For the strictest setup, pin to a commit SHA (`frzkhan/cmd-review@<sha>`) rather than `@v1`, so the code that handles your key can't change under you.
