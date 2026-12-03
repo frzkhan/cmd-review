@@ -11,9 +11,14 @@ inputs:
     required: false
     default: ""
   github_token:
-    description: Token used to read the PR diff and post the review comment. Needs pull-requests write.
+    description: "Token used to read the PR diff and post the review comment. Leave empty to post as the cmd-review GitHub App when it is installed (needs `id-token: write`), and as github-actions otherwise."
     required: false
-    default: ${{ github.token }}
+    default: ""
+  app_token_url:
+    description: 'Token server that swaps this run''s GitHub OIDC token for a cmd-review App token scoped to this repo. Only the OIDC token is sent, never your API key or code. Set to "" to always post as github-actions.'
+    required: false
+    # Set this to the deployed server's URL, e.g. https://<your-project>.vercel.app/api/token
+    default: ""
   model:
     description: Command Code model to use (see `cmd --list-models`). Empty uses your account default.
     required: false
@@ -69,11 +74,22 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Get GitHub token
+      id: token
+      # Without a key nothing is posted, so don't ask for a token.
+      if: inputs.api_key != ''
+      shell: bash
+      env:
+        INPUT_GITHUB_TOKEN: ${{ inputs.github_token }}
+        INPUT_APP_TOKEN_URL: ${{ inputs.app_token_url }}
+        WORKFLOW_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/scripts/token.mjs"
+
     - name: Prepare diff and prompt
       id: prepare
       shell: bash
       env:
-        GH_TOKEN: ${{ inputs.github_token }}
+        GH_TOKEN: ${{ steps.token.outputs.token || inputs.github_token || github.token }}
         HAS_API_KEY: ${{ inputs.api_key != '' }}
         INPUT_INSTRUCTIONS: ${{ inputs.instructions }}
         INPUT_EXCLUDE: ${{ inputs.exclude }}
@@ -121,7 +137,8 @@ runs:
       if: steps.prepare.outputs.status == 'ready'
       shell: bash
       env:
-        GH_TOKEN: ${{ inputs.github_token }}
+        GH_TOKEN: ${{ steps.token.outputs.token || inputs.github_token || github.token }}
+        TOKEN_SOURCE: ${{ steps.token.outputs.source }}
         INPUT_MODEL: ${{ inputs.model }}
         INPUT_FAIL_ON_ERROR: ${{ inputs.fail_on_error }}
       run: node "$GITHUB_ACTION_PATH/scripts/post.mjs"

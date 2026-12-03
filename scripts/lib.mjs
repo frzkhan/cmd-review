@@ -337,3 +337,30 @@ export function buildReplyBody(answer, { requester, model, runUrl, partial } = {
 export function buildReplyErrorBody(reason, { requester, runUrl } = {}) {
   return `${REPLY_MARKER}\n⚠️ @${requester}, cmd-review couldn't answer: ${reason}.${runUrl ? ` See the [run](${runUrl}).` : ""}\n`;
 }
+
+/**
+ * Updates cmd-review's sticky review comment, or posts a new one.
+ * `gh(method, url, payload)` returns a fetch Response. Earlier reviews may have been
+ * posted by a different identity (github-actions before the App was installed, or the
+ * App before a fallback), and those can't be edited with this token. So every marker
+ * comment is tried newest-first, bots first, before posting fresh. This keeps one
+ * comment per identity instead of a new comment on every run.
+ */
+export async function upsertReviewComment(gh, { repo, number, body, maxPages = 20, maxAttempts = 5 }) {
+  const ours = [];
+  for (let page = 1; page <= maxPages; page++) {
+    const r = await gh("GET", `/repos/${repo}/issues/${number}/comments?per_page=100&page=${page}`);
+    if (!r.ok) break;
+    const comments = await r.json();
+    ours.push(...comments.filter((c) => typeof c.body === "string" && c.body.startsWith(MARKER)));
+    if (comments.length < 100) break;
+  }
+  const candidates = ours
+    .sort((a, b) => (b.user?.type === "Bot") - (a.user?.type === "Bot") || b.id - a.id)
+    .slice(0, maxAttempts);
+  for (const c of candidates) {
+    const res = await gh("PATCH", `/repos/${repo}/issues/comments/${c.id}`, { body });
+    if (res.ok) return res;
+  }
+  return gh("POST", `/repos/${repo}/issues/${number}/comments`, { body });
+}

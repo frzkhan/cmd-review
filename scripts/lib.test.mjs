@@ -13,6 +13,7 @@ import {
   parseResult,
   redact,
   splitDiff,
+  upsertReviewComment,
 } from "./lib.mjs";
 
 const DIFF = `diff --git a/src/app.js b/src/app.js
@@ -142,4 +143,44 @@ test("describeExitCode covers documented codes", () => {
   assert.match(describeExitCode(10), /credits/);
   assert.match(describeExitCode(3), /COMMAND_CODE_API_KEY/);
   assert.equal(describeExitCode(42), "exit code 42");
+});
+
+test("upsertReviewComment edits the newest comment this identity can edit", async () => {
+  const comments = [
+    { id: 1, body: `${MARKER}\nold`, user: { type: "Bot", login: "github-actions[bot]" } },
+    { id: 2, body: "unrelated", user: { type: "User" } },
+    { id: 5, body: `${MARKER}\nnewer`, user: { type: "Bot", login: "cmd-review[bot]" } },
+    { id: 3, body: `${MARKER}\nquoted by a person`, user: { type: "User" } },
+  ];
+  const fakeGh = (editable) => {
+    const calls = [];
+    const gh = async (method, url) => {
+      calls.push(`${method} ${url}`);
+      if (method === "GET") return new Response(JSON.stringify(comments));
+      if (method === "PATCH") return new Response("{}", { status: editable.some((id) => url.endsWith(`/comments/${id}`)) ? 200 : 403 });
+      return new Response("{}", { status: 201 });
+    };
+    return { gh, calls };
+  };
+  const args = { repo: "o/r", number: 9, body: "x" };
+
+  // The App's own (newest) comment is edited.
+  let f = fakeGh([5]);
+  assert.equal((await upsertReviewComment(f.gh, args)).status, 200);
+  assert.deepEqual(f.calls.slice(1), ["PATCH /repos/o/r/issues/comments/5"]);
+
+  // Running as github-actions: the App's comment is refused, the older one is edited.
+  f = fakeGh([1]);
+  assert.equal((await upsertReviewComment(f.gh, args)).status, 200);
+  assert.deepEqual(f.calls.slice(1), ["PATCH /repos/o/r/issues/comments/5", "PATCH /repos/o/r/issues/comments/1"]);
+
+  // Nothing editable: bots tried first, then a fresh comment is posted.
+  f = fakeGh([]);
+  assert.equal((await upsertReviewComment(f.gh, args)).status, 201);
+  assert.deepEqual(f.calls.slice(1), [
+    "PATCH /repos/o/r/issues/comments/5",
+    "PATCH /repos/o/r/issues/comments/1",
+    "PATCH /repos/o/r/issues/comments/3",
+    "POST /repos/o/r/issues/9/comments",
+  ]);
 });

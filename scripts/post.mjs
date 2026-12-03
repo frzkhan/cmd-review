@@ -4,11 +4,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  MARKER,
   buildCommentBody,
   buildReplyBody,
   buildReplyErrorBody,
   describeExitCode,
+  upsertReviewComment,
 } from "./lib.mjs";
 
 const env = process.env;
@@ -81,28 +81,18 @@ if (ctx.mode === "reply") {
 } else {
   const body = buildCommentBody(text, { sha: ctx.headSha, model: env.INPUT_MODEL, runUrl, partial });
 
-  // Find our earlier review so repeat runs update it instead of stacking new ones.
-  let existing = null;
-  for (let page = 1; page <= 20 && !existing; page++) {
-    const r = await gh("GET", `/repos/${repo}/issues/${number}/comments?per_page=100&page=${page}`);
-    if (!r.ok) break;
-    const comments = await r.json();
-    existing = comments.find((c) => typeof c.body === "string" && c.body.startsWith(MARKER)) || null;
-    if (comments.length < 100) break;
-  }
-
-  if (existing) {
-    res = await gh("PATCH", `/repos/${repo}/issues/comments/${existing.id}`, { body });
-    // A comment by someone else that happens to start with the marker can't be edited; post fresh instead.
-    if (!res.ok) res = await gh("POST", `/repos/${repo}/issues/${number}/comments`, { body });
-  } else {
-    res = await gh("POST", `/repos/${repo}/issues/${number}/comments`, { body });
-  }
+  // Repeat runs update the earlier review instead of stacking new ones.
+  res = await upsertReviewComment(gh, { repo, number, body });
 }
 
 if (!res.ok) {
   const detail = await res.text();
-  const hint = res.status === 403 ? " Give the workflow `permissions: pull-requests: write` (and `issues: write` for comment replies)." : "";
+  const hint =
+    res.status !== 403
+      ? ""
+      : env.TOKEN_SOURCE === "app"
+        ? " Accept the cmd-review App's requested permissions (Issues and Pull requests: write) in the repo's Settings → GitHub Apps."
+        : " Give the workflow `permissions: pull-requests: write` (and `issues: write` for comment replies).";
   await fail(`could not post to GitHub: HTTP ${res.status} ${detail}.${hint}`);
 }
 

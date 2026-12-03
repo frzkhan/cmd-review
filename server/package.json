@@ -1,0 +1,17 @@
+{
+  "name": "cmd-review-token-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Exchanges a GitHub Actions OIDC token for a cmd-review GitHub App installation token, scoped to the one repo the workflow runs in.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test lib/*.test.mjs"
+  },
+  "dependencies": {
+    "jose": "^6.2.19"
+  }
+}
