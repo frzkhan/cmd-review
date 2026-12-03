@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { OIDC_AUDIENCE, resolveToken } from "./token.mjs";
+import { OIDC_AUDIENCE, oneLine, resolveToken } from "./token.mjs";
 
 const BASE = {
   WORKFLOW_TOKEN: "ghs_workflow",
@@ -70,4 +70,39 @@ test("every failure falls back to the workflow token with a reason", async () =>
     assert.match(r.note, note, name);
     assert.equal(r.level, level, name);
   }
+});
+
+test("a malformed App token is refused, not written to the step outputs", async () => {
+  for (const bad of ["ghs_abc\nsource=input", "ghs abc", "ghs_abc\r"]) {
+    const r = await resolveToken(BASE, fakeFetch({ serverBody: { token: bad } }).fetchImpl);
+    assert.equal(r.token, "ghs_workflow");
+    assert.equal(r.source, "workflow");
+    assert.match(r.note, /unexpected format/);
+  }
+});
+
+test("server-supplied text is flattened to one line", async () => {
+  const r = await resolveToken(
+    BASE,
+    fakeFetch({ serverStatus: 500, serverBody: { error: "oops\n::error::fake\r\n::add-mask::x" } }).fetchImpl,
+  );
+  assert.ok(!/[\r\n]/.test(r.note));
+  assert.match(r.note, /HTTP 500: oops ::error::fake ::add-mask::x/);
+
+  const r404 = await resolveToken(
+    BASE,
+    fakeFetch({ serverStatus: 404, serverBody: { install_url: "https://x\n::warning::y" } }).fetchImpl,
+  );
+  assert.ok(!/[\r\n]/.test(r404.note));
+});
+
+test("oneLine removes line breaks and caps the length", () => {
+  assert.equal(oneLine("a\r\nb\nc"), "a b c");
+  assert.equal(oneLine(undefined), "");
+  assert.equal(oneLine("x".repeat(500)).length, 300);
+});
+
+test("the github_token input is trimmed", async () => {
+  const r = await resolveToken({ ...BASE, INPUT_GITHUB_TOKEN: "  pat\n" }, fakeFetch().fetchImpl);
+  assert.deepEqual(r, { token: "pat", source: "input" });
 });

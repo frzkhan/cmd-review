@@ -16,11 +16,10 @@ import {
   REPLY_MARKER,
   buildPrompt,
   buildReplyPrompt,
+  checkEvent,
   filterDiff,
   formatThread,
-  hasTrigger,
   isAllowedAssociation,
-  isBotComment,
   parsePatterns,
   reviewThread,
   stripTrigger,
@@ -103,44 +102,20 @@ const repo = event.repository.full_name;
 const triggers = parsePatterns(env.INPUT_TRIGGER_PHRASES);
 if (!triggers.length) triggers.push(...DEFAULT_TRIGGERS);
 
-let mode;
-let comment = null;
-let number;
-
-if (eventName === "pull_request") {
-  mode = "review";
-  number = event.pull_request.number;
-} else if (eventName === "issue_comment" || eventName === "pull_request_review_comment") {
-  comment = event.comment;
-  if (eventName === "issue_comment" && !event.issue?.pull_request) skip("the comment is on an issue, not a pull request.");
-  if (event.action !== "created") skip(`comment was ${event.action}; only new comments are answered.`);
-  if (isBotComment(comment)) skip("the comment was written by a bot.");
-  if (!hasTrigger(comment.body, triggers)) skip(`the comment doesn't contain a trigger (${triggers.join(", ")}).`);
-  if (!isAllowedAssociation(comment.author_association)) {
-    skip(
-      `@${comment.user?.login} is not an owner, member or collaborator of this repo (association: ${comment.author_association}).`,
-      "warning",
-    );
-  }
-  number = eventName === "issue_comment" ? event.issue.number : event.pull_request.number;
-  const request = stripTrigger(comment.body, triggers);
-  // "/review" on its own in the conversation re-runs the full review.
-  mode = eventName === "issue_comment" && !request ? "review" : "reply";
-} else {
-  skip(`unsupported event "${eventName}". Use pull_request, issue_comment or pull_request_review_comment.`, "warning");
-}
-
-if (env.HAS_API_KEY !== "true") {
-  skip(
-    "no api_key. Add a COMMAND_CODE_API_KEY repository secret. (Pull requests from forks and from Dependabot never receive secrets.)",
-    "warning",
-  );
-}
+// The gate step already ran these checks; repeat them to get the mode and in case
+// this script is run on its own.
+const checked = checkEvent({
+  event,
+  eventName,
+  triggers,
+  hasApiKey: env.HAS_API_KEY === "true",
+  reviewDrafts: env.INPUT_REVIEW_DRAFTS === "true",
+});
+if (checked.skip) skip(checked.skip.message, checked.skip.level);
+const { mode, number, comment } = checked;
 
 // The event payload of issue_comment has no PR details; fetch them for every mode.
 const pr = eventName === "pull_request" ? event.pull_request : await ghJSON(`/repos/${repo}/pulls/${number}`);
-
-if (eventName === "pull_request" && pr.draft && env.INPUT_REVIEW_DRAFTS !== "true") skip("pull request is a draft.");
 
 // issue_comment runs get the repo's secrets even when the PR comes from a fork, and the
 // agent would then read code written by someone outside the repo while holding the key.

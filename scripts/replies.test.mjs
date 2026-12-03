@@ -7,6 +7,7 @@ import {
   buildReplyBody,
   buildReplyErrorBody,
   buildReplyPrompt,
+  checkEvent,
   formatThread,
   hasTrigger,
   isAllowedAssociation,
@@ -103,4 +104,43 @@ test("reply bodies carry the reply marker and mention the requester", () => {
   assert.ok(b.includes("turn limit"));
   const e = buildReplyErrorBody("insufficient credits", { requester: "dev", runUrl: "https://x/run" });
   assert.ok(e.startsWith(REPLY_MARKER) && e.includes("insufficient credits"));
+});
+
+test("checkEvent decides from the payload alone, before any token is minted", () => {
+  const base = { triggers: T, hasApiKey: true, reviewDrafts: false };
+  const member = { author_association: "MEMBER", user: { login: "dev", type: "User" } };
+  const prComment = (body, extra = {}) => ({
+    eventName: "issue_comment",
+    event: { action: "created", issue: { number: 7, pull_request: {} }, comment: { ...member, body, ...extra } },
+  });
+
+  // Runs that do something.
+  const pr = checkEvent({ ...base, eventName: "pull_request", event: { pull_request: { number: 3, draft: false } } });
+  assert.deepEqual([pr.mode, pr.number], ["review", 3]);
+  assert.equal(checkEvent({ ...base, ...prComment("/review") }).mode, "review");
+  assert.equal(checkEvent({ ...base, ...prComment("@cmd-review why?") }).mode, "reply");
+  const inline = checkEvent({
+    ...base,
+    eventName: "pull_request_review_comment",
+    event: { action: "created", pull_request: { number: 9 }, comment: { ...member, body: "@cmd-review" } },
+  });
+  assert.deepEqual([inline.mode, inline.number], ["reply", 9]);
+  assert.ok(
+    !checkEvent({ ...base, reviewDrafts: true, eventName: "pull_request", event: { pull_request: { number: 3, draft: true } } }).skip,
+  );
+
+  // Runs that stop at the gate.
+  const skips = [
+    ["no trigger", checkEvent({ ...base, ...prComment("looks good") }), /trigger/],
+    ["bot", checkEvent({ ...base, ...prComment("/review", { user: { login: "x", type: "Bot" } }) }), /bot/],
+    ["outsider", checkEvent({ ...base, ...prComment("/review", { author_association: "NONE" }) }), /not an owner/],
+    ["edited", checkEvent({ ...base, ...prComment("/review"), event: { ...prComment("/review").event, action: "edited" } }), /edited/],
+    ["issue", checkEvent({ ...base, eventName: "issue_comment", event: { action: "created", issue: { number: 1 }, comment: { ...member, body: "/review" } } }), /issue/],
+    ["draft", checkEvent({ ...base, eventName: "pull_request", event: { pull_request: { number: 3, draft: true } } }), /draft/],
+    ["no key", checkEvent({ ...base, hasApiKey: false, ...prComment("/review") }), /api_key/],
+    ["push", checkEvent({ ...base, eventName: "push", event: {} }), /unsupported/],
+  ];
+  for (const [name, r, msg] of skips) assert.match(r.skip?.message || "", msg, name);
+  // A comment without a trigger is not worth a warning, even with no key.
+  assert.equal(checkEvent({ ...base, hasApiKey: false, ...prComment("hi") }).skip.level, "notice");
 });

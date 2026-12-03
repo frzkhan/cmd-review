@@ -257,6 +257,50 @@ export function isAllowedAssociation(assoc) {
   return ALLOWED_ASSOCIATIONS.includes(String(assoc || "").toUpperCase());
 }
 
+/**
+ * Decide from the event payload alone whether this run has anything to do, so a run
+ * that will be skipped makes no network calls (and mints no App token).
+ * Returns { mode, number, comment } or { skip: { message, level } }.
+ */
+export function checkEvent({ event, eventName, triggers, hasApiKey, reviewDrafts }) {
+  const skip = (message, level = "notice") => ({ skip: { message, level } });
+  let mode;
+  let number;
+  let comment = null;
+
+  if (eventName === "pull_request") {
+    mode = "review";
+    number = event.pull_request.number;
+  } else if (eventName === "issue_comment" || eventName === "pull_request_review_comment") {
+    comment = event.comment;
+    if (eventName === "issue_comment" && !event.issue?.pull_request) return skip("the comment is on an issue, not a pull request.");
+    if (event.action !== "created") return skip(`comment was ${event.action}; only new comments are answered.`);
+    if (isBotComment(comment)) return skip("the comment was written by a bot.");
+    if (!hasTrigger(comment.body, triggers)) return skip(`the comment doesn't contain a trigger (${triggers.join(", ")}).`);
+    if (!isAllowedAssociation(comment.author_association)) {
+      return skip(
+        `@${comment.user?.login} is not an owner, member or collaborator of this repo (association: ${comment.author_association}).`,
+        "warning",
+      );
+    }
+    number = eventName === "issue_comment" ? event.issue.number : event.pull_request.number;
+    // "/review" on its own in the conversation re-runs the full review.
+    mode = eventName === "issue_comment" && !stripTrigger(comment.body, triggers) ? "review" : "reply";
+  } else {
+    return skip(`unsupported event "${eventName}". Use pull_request, issue_comment or pull_request_review_comment.`, "warning");
+  }
+
+  if (!hasApiKey) {
+    return skip(
+      "no api_key. Add a COMMAND_CODE_API_KEY repository secret. (Pull requests from forks and from Dependabot never receive secrets.)",
+      "warning",
+    );
+  }
+  if (eventName === "pull_request" && event.pull_request.draft && !reviewDrafts) return skip("pull request is a draft.");
+
+  return { mode, number, comment };
+}
+
 /** True for comments this action (or any bot) wrote, so replies never trigger replies. */
 export function isBotComment(comment) {
   const body = comment?.body || "";

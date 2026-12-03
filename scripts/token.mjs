@@ -15,12 +15,22 @@ import { pathToFileURL } from "node:url";
 export const OIDC_AUDIENCE = "cmd-review";
 const TIMEOUT_MS = 10000;
 
+// GitHub installation tokens are "ghs_" plus letters and digits. Anything else from the
+// token server is refused: a newline would break the mask and inject step outputs.
+const APP_TOKEN_RE = /^[A-Za-z0-9_]+$/;
+
+/** One line of plain text, so server-supplied strings can't start a workflow command. */
+export function oneLine(value, max = 300) {
+  return String(value ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, max);
+}
+
 /**
  * Returns { token, source, note, level }. `note` explains a fallback. `level` is "info" for
  * expected setups (no id-token permission, App not installed) and "notice" for failures.
  */
 export async function resolveToken(env, fetchImpl = fetch) {
-  if (env.INPUT_GITHUB_TOKEN) return { token: env.INPUT_GITHUB_TOKEN, source: "input" };
+  const input = (env.INPUT_GITHUB_TOKEN || "").trim();
+  if (input) return { token: input, source: "input" };
 
   const fallback = (note, level = "notice") => ({ token: env.WORKFLOW_TOKEN, source: "workflow", note, level });
   const url = (env.INPUT_APP_TOKEN_URL || "").trim();
@@ -43,7 +53,7 @@ export async function resolveToken(env, fetchImpl = fetch) {
     oidc = (await res.json()).value;
     if (!oidc) return fallback("could not get an OIDC token");
   } catch (err) {
-    return fallback(`could not get an OIDC token (${err.name || err.message})`);
+    return fallback(`could not get an OIDC token (${oneLine(err.name || err.message)})`);
   }
 
   try {
@@ -54,17 +64,17 @@ export async function resolveToken(env, fetchImpl = fetch) {
     });
     const body = await res.json().catch(() => ({}));
     if (res.ok && typeof body.token === "string" && body.token) {
+      if (!APP_TOKEN_RE.test(body.token)) return fallback("the token server returned a token in an unexpected format");
       return { token: body.token, source: "app" };
     }
     if (res.status === 404) {
-      return fallback(
-        `the cmd-review App isn't installed on this repository${body.install_url ? `. Install it: ${body.install_url}` : ""}`,
-        "info",
-      );
+      const install = oneLine(body.install_url);
+      return fallback(`the cmd-review App isn't installed on this repository${install ? `. Install it: ${install}` : ""}`, "info");
     }
-    return fallback(`the token server answered HTTP ${res.status}${body.error ? `: ${body.error}` : ""}`);
+    const error = oneLine(body.error);
+    return fallback(`the token server answered HTTP ${res.status}${error ? `: ${error}` : ""}`);
   } catch (err) {
-    return fallback(`the token server could not be reached (${err.name || err.message})`);
+    return fallback(`the token server could not be reached (${oneLine(err.name || err.message)})`);
   }
 }
 
@@ -73,6 +83,10 @@ async function main() {
   const { token, source, note, level } = await resolveToken(env);
   if (!token) {
     console.log("::error::cmd-review: no GitHub token available.");
+    process.exit(1);
+  }
+  if (/\s/.test(token)) {
+    console.log("::error::cmd-review: the GitHub token contains whitespace or a line break.");
     process.exit(1);
   }
   // Mask before the token is written anywhere.

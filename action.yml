@@ -69,15 +69,24 @@ inputs:
 outputs:
   status:
     description: "One of: posted, skipped, failed."
-    value: ${{ steps.post.outputs.status || steps.prepare.outputs.status || 'failed' }}
+    value: ${{ steps.post.outputs.status || steps.prepare.outputs.status || steps.gate.outputs.status || 'failed' }}
 
 runs:
   using: composite
   steps:
+    - name: Check the event
+      id: gate
+      shell: bash
+      env:
+        HAS_API_KEY: ${{ inputs.api_key != '' }}
+        INPUT_TRIGGER_PHRASES: ${{ inputs.trigger_phrases }}
+        INPUT_REVIEW_DRAFTS: ${{ inputs.review_drafts }}
+      run: node "$GITHUB_ACTION_PATH/scripts/gate.mjs"
+
     - name: Get GitHub token
       id: token
-      # Without a key nothing is posted, so don't ask for a token.
-      if: inputs.api_key != ''
+      # Only runs that will do something ask for a token.
+      if: steps.gate.outputs.status == 'ready'
       shell: bash
       env:
         INPUT_GITHUB_TOKEN: ${{ inputs.github_token }}
@@ -87,6 +96,7 @@ runs:
 
     - name: Prepare diff and prompt
       id: prepare
+      if: steps.gate.outputs.status == 'ready'
       shell: bash
       env:
         GH_TOKEN: ${{ steps.token.outputs.token || inputs.github_token || github.token }}
