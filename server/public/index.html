@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>cmd-review token server</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff;
+    --fg: #1f2328;
+    --muted: #59636e;
+    --line: #d1d9e0;
+    --code-bg: #f6f8fa;
+    --link: #0969da;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117;
+      --fg: #e6edf3;
+      --muted: #9198a1;
+      --line: #3d444d;
+      --code-bg: #151b23;
+      --link: #4493f8;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  main { max-width: 42rem; margin: 0 auto; padding: 4rem 1.5rem 3rem; }
+  h1 { font-size: 1.75rem; line-height: 1.25; margin: 0 0 0.5rem; }
+  h2 { font-size: 1.1rem; margin: 2.25rem 0 0.5rem; }
+  p, ul, ol { margin: 0 0 1rem; }
+  ul, ol { padding-left: 1.25rem; }
+  li + li { margin-top: 0.35rem; }
+  .lede { color: var(--muted); font-size: 1.1rem; margin-bottom: 2rem; }
+  code {
+    font: 0.875em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--code-bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 0.1em 0.35em;
+  }
+  a { color: var(--link); }
+  .links { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.75rem; padding: 0; list-style: none; }
+  .links li + li { margin-top: 0; }
+  .links a {
+    display: inline-block;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 0.4rem 0.85rem;
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .links a:hover, .links a:focus-visible { background: var(--code-bg); }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.875rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>cmd-review token server</h1>
+  <p class="lede">
+    This server lets the <a href="https://github.com/frzkhan/cmd-review">cmd-review</a> GitHub Action post
+    review comments as the <strong>cmd-review</strong> App instead of <code>github-actions</code>.
+    There is nothing to do here: the Action calls it for you.
+  </p>
+
+  <h2>What it receives</h2>
+  <p>
+    One short-lived GitHub Actions OIDC token per run, with the audience <code>cmd-review</code>.
+    GitHub signs it, and it says which repository the run is in.
+  </p>
+
+  <h2>What it never sees</h2>
+  <ul>
+    <li>Your Command Code API key</li>
+    <li>Your code, diffs or pull request contents</li>
+    <li>Any other secret from your workflow</li>
+  </ul>
+
+  <h2>What it does</h2>
+  <ol>
+    <li>Checks the OIDC token's signature against GitHub's public keys, plus its issuer, audience and expiry. Nothing reaches GitHub's API before that.</li>
+    <li>Finds the cmd-review App's installation on that repository and checks that it belongs to the repository's owner.</li>
+    <li>Returns an installation token for that one repository only, limited to <code>contents: read</code>, <code>issues: write</code> and <code>pull_requests: write</code>.</li>
+  </ol>
+  <p>It stores nothing. Its logs record which repository a token was issued for, never the token.</p>
+
+  <h2>More</h2>
+  <ul class="links">
+    <li><a href="https://github.com/frzkhan/cmd-review/tree/main/server">Source code</a></li>
+    <li><a href="https://github.com/frzkhan/cmd-review/blob/main/docs/security.md">Security notes</a></li>
+    <li><a href="https://github.com/apps/cmd-review">Install the App</a></li>
+  </ul>
+
+  <footer>
+    Don't want to use this server? Set <code>app_token_url: ""</code> in your workflow and comments post as <code>github-actions</code>.
+  </footer>
+</main>
+</body>
+</html>

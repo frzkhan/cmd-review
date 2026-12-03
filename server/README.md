@@ -26,7 +26,7 @@ The server stores nothing and never receives the user's Command Code API key, co
    | `APP_SLUG` | `cmd-review`, used for install links in error messages (optional) |
    | `OIDC_AUDIENCE` | Leave unset. Only change it together with `OIDC_AUDIENCE` in `scripts/token.mjs` |
 
-4. **Deploy, then check it:** `curl https://<your-project>.vercel.app/api/token` should return `{"service":"cmd-review token exchange",...}`.
+4. **Deploy, then check it:** `curl https://<your-project>.vercel.app/api/token` should return `{"service":"cmd-review token exchange",...}`. The home page shows `public/index.html`, which explains what the server does. `vercel.json` sets `public/` as the only static output, so the server's source files are not served.
 5. **Point the action at it:** set the `app_token_url` default in `action.yml` to `https://<your-project>.vercel.app/api/token`, and update the `app_token_url` row in the main README's Inputs table to match. Use a domain you control. Anyone who controls that URL receives users' OIDC tokens.
 6. Delete the `.pem` from your machine once it's stored in Vercel.
 
