@@ -84,7 +84,7 @@ Output: `status` is `posted`, `skipped` or `failed`.
 ## Security
 
 - **Your key stays in GitHub.** Only the step that runs Command Code has it, and that step has no GitHub token.
-- **The agent is read-only.** It can't edit files or run anything that changes your repo, and the PR's own Command Code config is ignored.
+- **The agent is read-only and has no web access.** It can't edit files, run anything that changes your repo, or fetch or search the web, and the PR's own Command Code config is ignored.
 - **Fork and Dependabot PRs are skipped,** because GitHub gives them no secrets.
 - **The cmd-review App** only receives a short-lived GitHub token that proves which repo is running. It never sees your key, code or diff.
 - **Treat reviews as advice.** A PR's author writes the code the model reads.

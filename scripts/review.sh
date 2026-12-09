@@ -6,6 +6,8 @@
 #   - dont-ask denies anything not already allowed, including reads outside the workspace
 #   - no --trust, so hooks and MCP servers from the PR's checkout are not loaded
 #   - --safe-mode / --no-skills, so no mods or skills from the checkout are loaded
+#   - deny rules in the temporary HOME's settings block every tool that reaches
+#     the network (see below), since dont-ask still allows web_fetch and web_search
 #
 # If the run is cut off (max_turns or timeout_minutes), the same conversation is
 # resumed once and asked to write its answer from what it already found, so a long
@@ -15,8 +17,31 @@
 set -uo pipefail
 
 WORK="$RUNNER_TEMP/cmd-review"
-mkdir -p "$WORK/home"
+mkdir -p "$WORK/home/.commandcode"
 rm -f "$WORK/finish.ndjson" "$WORK/finish-stderr.log"
+
+# dont-ask counts web_fetch and web_search as read-only and allows them, so a
+# prompt injection in the PR could send repo content to any URL. Deny them, and
+# the tools that load or publish more (search_tools, artifacts, codemode, MCP),
+# in the user-level settings of this run's HOME, which the PR can't touch.
+# Deny rules are checked before anything else and also apply inside subagents.
+# The agent tool itself can't be denied (Command Code always allows it), but
+# the subagents it starts get the same rules.
+cat > "$WORK/home/.commandcode/settings.json" <<'JSON'
+{
+  "permissions": {
+    "deny": [
+      "web_fetch",
+      "web_search",
+      "search_tools",
+      "artifact_publish",
+      "artifact_manage",
+      "codemode",
+      "mcp__*"
+    ]
+  }
+}
+JSON
 
 args=(-p --output-format json --skip-onboarding --no-auto-update
       --permission-mode dont-ask --safe-mode --no-skills)
