@@ -66,6 +66,7 @@ Use [`examples/cmd-review-with-replies.yml`](examples/cmd-review-with-replies.ym
 | `exclude` | — | Extra glob patterns (one per line) to skip. Lockfiles, build output and minified files are always skipped. |
 | `max_diff_bytes` | `150000` | Skip the review when the diff is bigger than this. |
 | `max_turns` | `40` | Maximum agent turns per run. |
+| `timeout_minutes` | `10` | Time limit per run. Keep it at least 4 below the job's `timeout-minutes`. |
 | `trigger_phrases` | `@cmd-review`, `/review` | Phrases (one per line) that make it respond to a comment. |
 | `answer_on_fork_prs` | `false` | Answer comments on PRs from forks. See [security](docs/security.md). |
 | `review_drafts` | `false` | Also review draft PRs. |
@@ -75,6 +76,8 @@ Use [`examples/cmd-review-with-replies.yml`](examples/cmd-review-with-replies.ym
 | `cli_version` | pinned | Version of the `command-code` npm package. |
 
 Output: `status` is `posted`, `skipped` or `failed`.
+
+**If a run hits `max_turns` or `timeout_minutes`,** cmd-review asks it to wrap up and write its answer from what it has checked so far. The comment then says it was wrapped up early. If wrapping up also fails, the review comment says so and nothing half-finished is posted. Each turn's tool calls are listed in the job log under *Turns*.
 
 **When it runs:** add `synchronize` to `types` to re-review on every push (uses more credits), or add `paths:` to only review some files. Keep it in its own job, because the action installs Node 22.
 

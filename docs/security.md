@@ -11,6 +11,8 @@ How cmd-review keeps your Command Code API key and your repo safe, and what it c
 ## The agent
 
 - **Read-only.** Command Code runs headless with `--permission-mode dont-ask`. According to Command Code's docs, that blocks file edits and writes, allows only read-only shell commands, and denies reads outside the repo checkout. cmd-review hasn't independently verified this.
+- **Sessions stay on the runner.** Command Code keeps the run's conversation in a temporary home folder on the runner, so a run cut off by `max_turns` or `timeout_minutes` can be resumed once to write its answer. That folder is deleted with the runner.
+- **The job log shows each turn's tool calls** (file paths and search patterns, not file contents), with the key redacted and GitHub workflow commands switched off while they print. On a public repo, anyone can read that log.
 - **The PR's own Command Code config is ignored.** While the review runs, the checkout's `.commandcode/` folder (permission rules, hooks, mods, skills) and `.mcp.json` are renamed, so a PR can't use them to give the agent more access. The checkout is never marked as trusted, and `--safe-mode` and `--no-skills` are passed.
 - **Prompt injection.** The PR's diff, description and files are written by the PR author. The prompt tells the model to treat them as data, but a hostile PR can still make the review useless. Treat the review as advice.
 - **The CLI can't be swapped by a PR.** The `command-code` package is installed from outside the checkout, so a PR's `.npmrc` can't redirect it.

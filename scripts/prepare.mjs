@@ -6,7 +6,7 @@
 //   reply   - a trigger comment with a question or request ("@cmd-review why ...?")
 //
 // Outputs: status (ready|skipped|failed), checkout (true|false), pr_number.
-// Files (in $RUNNER_TEMP/cmd-review/ctx): prompt.txt, pr.diff, pr.md, thread.md
+// Files (in $RUNNER_TEMP/cmd-review/ctx): prompt.txt, finish.txt, pr.diff, pr.md, thread.md
 // and $RUNNER_TEMP/cmd-review/context.json for the post step.
 import fs from "node:fs";
 import path from "node:path";
@@ -14,6 +14,7 @@ import {
   DEFAULT_EXCLUDES,
   DEFAULT_TRIGGERS,
   REPLY_MARKER,
+  buildFinishPrompt,
   buildPrompt,
   buildReplyPrompt,
   checkEvent,
@@ -197,11 +198,12 @@ if (diff) fs.writeFileSync(path.join(ctxDir, "pr.diff"), diff);
 fs.writeFileSync(path.join(ctxDir, "pr.md"), `# ${pr.title || ""}\n\n${pr.body || "(no description)"}\n`);
 
 const context = { mode, repo, number, headSha: pr.head.sha, eventName };
+const maxTurns = Number(env.INPUT_MAX_TURNS) || 40;
 
 if (mode === "review") {
   fs.writeFileSync(
     path.join(ctxDir, "prompt.txt"),
-    buildPrompt({ repo, number, files: kept, excluded, instructions: env.INPUT_INSTRUCTIONS }),
+    buildPrompt({ repo, number, files: kept, excluded, instructions: env.INPUT_INSTRUCTIONS, maxTurns }),
   );
   console.log(`Reviewing PR #${number}: ${kept.length} file(s), excluded ${excluded.length}.`);
 } else {
@@ -242,6 +244,7 @@ if (mode === "review") {
     inline,
     files: kept,
     hasDiff: Boolean(diff),
+    maxTurns,
   });
   if (env.INPUT_INSTRUCTIONS && env.INPUT_INSTRUCTIONS.trim()) {
     prompt += `\n## Extra instructions from the repository owner\n\n${env.INPUT_INSTRUCTIONS.trim()}\n`;
@@ -250,6 +253,8 @@ if (mode === "review") {
   console.log(`Answering @${requester} on PR #${number}${inline ? ` (${inline.path})` : ""}.`);
 }
 
+// Sent to the same conversation if the run is cut off, to get a final answer from it.
+fs.writeFileSync(path.join(ctxDir, "finish.txt"), buildFinishPrompt({ mode, requester: context.requester }));
 fs.writeFileSync(path.join(work, "context.json"), JSON.stringify(context));
 
 // issue_comment runs on the default branch, so the PR's code has to be checked out.

@@ -5,14 +5,21 @@ import {
   MARKER,
   MAX_COMMENT_CHARS,
   buildCommentBody,
+  buildFinishPrompt,
   buildPrompt,
+  buildUnfinishedBody,
+  cutOffReason,
   describeExitCode,
   filterDiff,
+  findModel,
+  findSessionId,
   globToRegExp,
   parsePatterns,
   parseResult,
   redact,
   splitDiff,
+  summarizeTurns,
+  trimToVerdict,
   upsertReviewComment,
 } from "./lib.mjs";
 
@@ -117,11 +124,76 @@ test("buildCommentBody starts with the marker and stays under the limit", () => 
   assert.ok(body.startsWith(MARKER));
   assert.ok(body.includes("`abcdef1`"));
   assert.ok(body.includes("account default"));
-  assert.ok(!body.includes("turn limit"));
-  const huge = buildCommentBody("x".repeat(100000), { partial: true });
+  assert.ok(!body.includes("⚠️"));
+  const huge = buildCommentBody("x".repeat(100000), { cutOff: "turns" });
   assert.ok(huge.length <= MAX_COMMENT_CHARS + 100);
   assert.ok(huge.includes("truncated"));
-  assert.ok(huge.includes("turn limit"));
+  assert.ok(huge.includes("ran out of turns"));
+  assert.ok(buildCommentBody("ok", { cutOff: "time" }).includes("ran out of time"));
+});
+
+test("cutOffReason maps the turn cap and the timeout, and nothing else", () => {
+  assert.equal(cutOffReason(8), "turns");
+  assert.equal(cutOffReason(124), "time");
+  assert.equal(cutOffReason(137), "time");
+  assert.equal(cutOffReason(0), null);
+  assert.equal(cutOffReason(10), null);
+  assert.ok(describeExitCode(124).includes("timeout_minutes"));
+});
+
+test("buildUnfinishedBody is a sticky comment that says why", () => {
+  const t = buildUnfinishedBody({ cutOff: "turns", maxTurns: 40, timeoutMinutes: 10, sha: "abcdef1234", runUrl: "https://x/run" });
+  assert.ok(t.startsWith(MARKER));
+  assert.ok(t.includes("max_turns: 40") && t.includes("`abcdef1`") && t.includes("Re-run the job"));
+  assert.ok(buildUnfinishedBody({ cutOff: "time", timeoutMinutes: 10 }).includes("timeout_minutes: 10"));
+});
+
+test("buildFinishPrompt forbids more tool calls, for reviews and replies", () => {
+  assert.ok(buildFinishPrompt({ mode: "review" }).includes("no more tool calls"));
+  assert.ok(buildFinishPrompt({ mode: "review" }).includes("output format"));
+  const r = buildFinishPrompt({ mode: "reply", requester: "dev" });
+  assert.ok(r.includes("@dev") && r.includes("no more tool calls"));
+});
+
+// Shaped like real `cmd -p --output-format json` output (trimmed).
+const RUN = [
+  '{"type":"event","event":{"type":"run_start","sessionId":"a3618a9c-cb47-4ae3-b0e9-69fc8be6b714"}}',
+  '{"type":"event","event":{"type":"turn_start","turnNumber":1}}',
+  '{"type":"event","event":{"type":"model_request_start","model":"deepseek/deepseek-v4.1-flash"}}',
+  '{"type":"event","event":{"type":"model_request_end","usage":{"inputTokens":16332,"outputTokens":136},"stopReason":"tool_calls"}}',
+  '{"type":"event","event":{"type":"tool_queued","toolCallId":"c1","toolName":"read_file","input":{"file_path":"/w/.cmd-review/pr.diff"}}}',
+  '{"type":"event","event":{"type":"tool_queued","toolCallId":"c2","toolName":"read_file","input":{"file_path":"/w/src/a.ts","offset":60,"limit":120}}}',
+  '{"type":"event","event":{"type":"turn_end","turnNumber":1}}',
+  '{"type":"event","event":{"type":"turn_start","turnNumber":2}}',
+  '{"type":"event","event":{"type":"model_request_end","usage":{"inputTokens":17821,"outputTokens":148}}}',
+  '{"type":"event","event":{"type":"tool_queued","toolCallId":"c3","toolName":"grep","input":{"pattern":"listTools\\\\(","path":"/w"}}}',
+  '{"type":"event","event":{"type":"tool_queued","toolCallId":"c4","toolName":"shell_command","input":{"command":"git log"}}}',
+  '{"type":"event","event":{"type":"tool_hook_blocked","toolCallId":"c4","toolName":"shell_command"}}',
+  '{"type":"event","event":{"type":"tool_queued","toolCallId":"c6","toolName":"read_file","input":{"paths":["/w/a.ts","b.ts"]}}}',
+  '{"type":"event","event":{"type":"tool_queued","toolCallId":"c7","toolName":"read_file","input":{"path":"c.ts","offset":5,"limit":9}}}',
+  '{"type":"event","event":{"type":"turn_start","turnNumber":3}}',
+  '{"type":"event","event":{"type":"model_request_end","usage":{"inputTokens":900,"outputTokens":40}}}',
+  '{"type":"event","event":{"type":"tool_queued","toolCallId":"c5","toolName":"read_fi',
+].join("\n");
+
+test("findSessionId and findModel read a run that was killed mid-line", () => {
+  assert.equal(findSessionId(RUN), "a3618a9c-cb47-4ae3-b0e9-69fc8be6b714");
+  assert.equal(findModel(RUN), "deepseek/deepseek-v4.1-flash");
+  assert.equal(findSessionId('{"type":"result","sessionId":"s1","finalText":""}'), "s1");
+  assert.equal(findSessionId(""), null);
+});
+
+test("summarizeTurns gives one line per turn with tools, paths relative to the workspace", () => {
+  const lines = summarizeTurns(RUN, { cwd: "/w" });
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0], "turn 1 (in 16.3k, out 136): read_file .cmd-review/pr.diff · read_file src/a.ts:60+120");
+  assert.ok(lines[1].startsWith("turn 2 (in 17.8k, out 148): grep "));
+  assert.ok(lines[1].includes("listTools") && lines[1].includes(" in . · "));
+  assert.ok(lines[1].includes("[blocked]"));
+  assert.ok(lines[1].includes("read_file a.ts, b.ts · read_file c.ts:5+9"));
+  assert.equal(lines[2], "turn 3 (in 900, out 40): answer");
+  const cut = summarizeTurns(RUN, { cwd: "/w", maxCall: 10 });
+  assert.ok(cut[0].endsWith("read_file …"));
 });
 
 test("buildPrompt includes files, exclusions and owner instructions", () => {
@@ -131,8 +203,15 @@ test("buildPrompt includes files, exclusions and owner instructions", () => {
     files: ["src/a.js"],
     excluded: ["package-lock.json"],
     instructions: "Flag any raw SQL.",
+    maxTurns: 20,
   });
   assert.ok(p.includes("pull request #7 in o/r"));
+  assert.ok(p.includes("at most 20 turns") && p.includes("by turn 8"));
+  const big = buildPrompt({ repo: "o/r", number: 1, files: Array(30).fill("f.js"), excluded: [], instructions: "" });
+  assert.ok(big.includes("at most 40 turns") && big.includes("by turn 20"));
+  assert.ok(p.includes("fetch anything from the web"));
+  assert.ok(p.includes("Shell commands are blocked"));
+  assert.ok(!p.includes("anything they touch"));
   assert.ok(p.includes("src/a.js"));
   assert.ok(p.includes("package-lock.json"));
   assert.ok(p.includes("Flag any raw SQL."));
@@ -183,4 +262,11 @@ test("upsertReviewComment edits the newest comment this identity can edit", asyn
     "PATCH /repos/o/r/issues/comments/3",
     "POST /repos/o/r/issues/9/comments",
   ]);
+});
+
+test("trimToVerdict drops narration before the verdict line only", () => {
+  assert.equal(trimToVerdict("I've traced it.\n\n**Verdict:** fine.\n"), "**Verdict:** fine.\n");
+  assert.equal(trimToVerdict("**Verdict:** fine."), "**Verdict:** fine.");
+  assert.equal(trimToVerdict("No verdict here."), "No verdict here.");
+  assert.equal(trimToVerdict("Text that mentions **Verdict:** mid-line"), "Text that mentions **Verdict:** mid-line");
 });
