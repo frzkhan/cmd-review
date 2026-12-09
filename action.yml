@@ -40,9 +40,13 @@ inputs:
     required: false
     default: "150000"
   max_turns:
-    description: Maximum agent turns for one review.
+    description: Maximum agent turns for one review. A run that hits it is asked to wrap up with what it has.
     required: false
     default: "40"
+  timeout_minutes:
+    description: Time limit for one review, in minutes. A run that hits it is asked to wrap up, which can take up to 3 more minutes, so keep this at least 4 below the job's timeout-minutes.
+    required: false
+    default: "10"
   trigger_phrases:
     description: Newline-separated phrases that make cmd-review respond to a PR comment. On its own in the conversation, a phrase re-runs the full review; with a question it answers in the thread.
     required: false
@@ -107,6 +111,7 @@ runs:
         INPUT_REVIEW_DRAFTS: ${{ inputs.review_drafts }}
         INPUT_TRIGGER_PHRASES: ${{ inputs.trigger_phrases }}
         INPUT_ANSWER_ON_FORK_PRS: ${{ inputs.answer_on_fork_prs }}
+        INPUT_MAX_TURNS: ${{ inputs.max_turns }}
       run: node "$GITHUB_ACTION_PATH/scripts/prepare.mjs"
 
     - name: Check out the pull request
@@ -140,6 +145,7 @@ runs:
         INPUT_MODEL: ${{ inputs.model }}
         INPUT_EFFORT: ${{ inputs.effort }}
         INPUT_MAX_TURNS: ${{ inputs.max_turns }}
+        INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
       run: bash "$GITHUB_ACTION_PATH/scripts/review.sh"
 
     - name: Post review

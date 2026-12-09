@@ -94,14 +94,20 @@ test("buildReplyPrompt covers inline and conversation requests", () => {
   assert.ok(convo.includes("pull request conversation"));
   assert.ok(convo.includes("too large"));
   assert.ok(!convo.includes("```suggestion"));
+  assert.ok(convo.includes("at most 40 turns") && convo.includes("by turn 10"));
+  const short = buildReplyPrompt({
+    repo: "o/r", number: 3, requester: "dev", request: "why?", inline: null, files: [], hasDiff: true, maxTurns: 10,
+  });
+  assert.ok(short.includes("at most 10 turns") && short.includes("by turn 5"));
 });
 
 test("reply bodies carry the reply marker and mention the requester", () => {
-  const b = buildReplyBody("Answer.", { requester: "dev", runUrl: "https://x/run", partial: true });
+  const b = buildReplyBody("Answer.", { requester: "dev", runUrl: "https://x/run", cutOff: "turns" });
   assert.ok(b.startsWith(REPLY_MARKER));
   assert.ok(!b.startsWith(MARKER + "\n"));
   assert.ok(b.includes("@dev"));
-  assert.ok(b.includes("turn limit"));
+  assert.ok(b.includes("ran out of turns"));
+  assert.ok(!buildReplyBody("Answer.", { requester: "dev" }).includes("⚠️"));
   const e = buildReplyErrorBody("insufficient credits", { requester: "dev", runUrl: "https://x/run" });
   assert.ok(e.startsWith(REPLY_MARKER) && e.includes("insufficient credits"));
 });

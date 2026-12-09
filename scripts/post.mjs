@@ -7,7 +7,9 @@ import {
   buildCommentBody,
   buildReplyBody,
   buildReplyErrorBody,
+  buildUnfinishedBody,
   describeExitCode,
+  trimToVerdict,
   upsertReviewComment,
 } from "./lib.mjs";
 
@@ -65,10 +67,25 @@ try {
   await fail("the review step produced no result.", "the run produced no result");
 }
 
-const { exitCode, text, error } = status;
-const partial = exitCode === 8;
+const { exitCode, text, error, cutOff, limits = {} } = status;
+// The model the run actually used, so "account default" isn't all the comment says.
+const model = env.INPUT_MODEL || status.model || "";
 
-if (exitCode !== 0 && !(partial && text.trim())) {
+if (cutOff && (exitCode !== 0 || !text.trim())) {
+  // Cut off, and the wrap-up didn't produce an answer. Say so plainly rather than
+  // posting the run's last half-finished line.
+  const why =
+    cutOff === "time"
+      ? `it ran out of time (timeout_minutes: ${limits.timeoutMinutes})`
+      : `it used all its turns (max_turns: ${limits.maxTurns})`;
+  if (ctx.mode === "review") {
+    const body = buildUnfinishedBody({ cutOff, ...limits, sha: ctx.headSha, runUrl });
+    const r = await upsertReviewComment(gh, { repo, number, body });
+    if (!r.ok) console.log(`Could not post the unfinished note: HTTP ${r.status}`);
+  }
+  await fail(`run did not finish: ${why}, and wrapping up didn't produce an answer.`, `${why} without finishing`);
+}
+if (exitCode !== 0) {
   const why = describeExitCode(exitCode);
   // The error text from the CLI is only logged, never posted.
   await fail(`run did not complete (${why})${error ? `: ${error}` : ""}. Nothing was posted.`, why);
@@ -77,9 +94,9 @@ if (!text.trim()) await fail("the model returned an empty answer. Nothing was po
 
 let res;
 if (ctx.mode === "reply") {
-  res = await postReply(buildReplyBody(text, { requester: ctx.requester, model: env.INPUT_MODEL, runUrl, partial }));
+  res = await postReply(buildReplyBody(text, { requester: ctx.requester, model, runUrl, cutOff }));
 } else {
-  const body = buildCommentBody(text, { sha: ctx.headSha, model: env.INPUT_MODEL, runUrl, partial });
+  const body = buildCommentBody(trimToVerdict(text), { sha: ctx.headSha, model, runUrl, cutOff });
 
   // Repeat runs update the earlier review instead of stacking new ones.
   res = await upsertReviewComment(gh, { repo, number, body });
